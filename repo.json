@@ -1,0 +1,8 @@
+{
+  "name": "mhr-1453'ün deposu",
+  "description": "mhr-1453 CloudStream eklenti deposu. Türkçe film ve dizi kaynakları, TMDb metadata.",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/mhr-1453/cs-mhr-1453/builds/plugins.json"
+  ]
+}
