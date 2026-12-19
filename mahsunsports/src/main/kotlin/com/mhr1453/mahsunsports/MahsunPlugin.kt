@@ -29,8 +29,8 @@ class MahsunPlugin : Plugin() {
 
 /**
  * MahsunSports: https://mahsunsports66.xyz/ sitesindeki canli maclar ve TV kanallari.
- * Listeler sayfanin veri script'inden (script4.js) okunur. Her mac/kanal icin
- * event.html?id=... kimligi <base>/checklist/<id>.m3u8 HLS yayinina cevrilir.
+ * Listeler sayfanin veri script'inden okunur. Her mac/kanal icin event.html?id=... kimligi
+ * <base>/checklist/<id>.m3u8 HLS yayinina cevrilir.
  */
 class MahsunSportsProvider : MainAPI() {
     override var mainUrl = MAHSUN_SITE
@@ -40,7 +40,7 @@ class MahsunSportsProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Live)
 
     override val mainPage = mainPageOf(
-        "all" to "Tüm Maçlar",
+        "hepsi" to "Tüm Maçlar",
         "futbol" to "Futbol",
         "basketbol" to "Basketbol",
         "voleybol" to "Voleybol",
@@ -49,12 +49,14 @@ class MahsunSportsProvider : MainAPI() {
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
         val all = MahsunScraper.events()
         val list = MahsunScraper.eventsFor(request.data, all).map { it.toSearch() }
         return newHomePageResponse(request, list, hasNext = false)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
+        if (query.isBlank()) return emptyList()
         val all = MahsunScraper.events()
         return MahsunScraper.search(query, all).map { it.toSearch() }
     }
@@ -68,29 +70,16 @@ class MahsunSportsProvider : MainAPI() {
         }
         return newLiveSearchResponse(display, toUrl(), TvType.Live, fix = false) {
             this.lang = "tr"
-            this.posterUrl = MahsunScraper.logoFor(title, category)
+            this.posterUrl = MahsunScraper.posterUrl(title, category, time, league)
         }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val ev = parseEventUrl(url) ?: return null
-        return newLiveStreamLoadResponse(ev.title, url, url) {
-            posterUrl = MahsunScraper.logoFor(ev.title, ev.category)
-            plot = if (ev.isChannel) {
-                "7/24 canlı yayın."
-            } else {
-                listOfNotNull(
-                    ev.league.takeIf { it.isNotBlank() }?.let { "Lig: $it" },
-                    ev.time.takeIf { it.isNotBlank() }?.let { "Saat: $it" },
-                    ev.date.takeIf { it.isNotBlank() }?.let { "Tarih: $it" },
-                    "Durum: " + (if (ev.live) "Canlı" else "Yaklaşan")
-                ).joinToString("\n")
-            }
-            tags = listOfNotNull(
-                ev.league.takeIf { it.isNotBlank() },
-                if (ev.live) "Canlı" else "Yaklaşan",
-                MahsunScraper.categoryLabel(ev.category)
-            ).distinct()
+        val baslik = urlParam(url, "title")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            ?.takeIf { it.isNotBlank() } ?: "Canlı Yayın"
+        return newLiveStreamLoadResponse(baslik, url, url) {
+            posterUrl = MahsunScraper.posterForLoad(baslik)
+            plot = "Canlı yayın"
         }
     }
 
@@ -100,9 +89,9 @@ class MahsunSportsProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val ev = parseEventUrl(data) ?: return false
+        val id = urlParam(data, "id") ?: return false
         val streams = try {
-            MahsunStreams.resolve(ev.id, ev.toUrl())
+            MahsunStreams.resolve(id, data)
         } catch (_: Exception) {
             emptyList()
         }
