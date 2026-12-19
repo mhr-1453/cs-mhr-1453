@@ -15,6 +15,8 @@ import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.getQualityFromName
 
 data class EpisodeMeta(val name: String?, val overview: String?, val still: String?)
 
@@ -114,6 +116,33 @@ class MhrPlusProvider : MhrBaseProvider() {
                 false
             }
             if (siteFound) found = true
+        }
+
+        // Torrentio: yalnızca Türkçe dublaj/altyazı, başka dil yok (magnet)
+        try {
+            val parsed = parseTmdbUrl(tmdbUrl)
+            if (parsed != null) {
+                val meta = Tmdb.details(parsed.first, parsed.second)
+                val imdbId = meta?.imdbId
+                if (!imdbId.isNullOrBlank()) {
+                    val isTv = parsed.first == "tv"
+                    val tStreams = fetchTorrentioStreams(imdbId, isTv, season, episode)
+                    for (s in tStreams) {
+                        val link = ExtractorLink(
+                            source = this.name,
+                            name = "${this.name} | Torrentio | ${s.quality ?: "auto"}",
+                            url = s.url,
+                            referer = "",
+                            quality = getQualityFromName(s.quality),
+                            headers = s.headers,
+                            type = ExtractorLinkType.MAGNET
+                        )
+                        callback(link)
+                        found = true
+                    }
+                }
+            }
+        } catch (_: Exception) {
         }
         return found
     }

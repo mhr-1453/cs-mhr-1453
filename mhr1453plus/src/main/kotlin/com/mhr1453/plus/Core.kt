@@ -959,3 +959,59 @@ abstract class MhrBaseProvider : MainAPI() {
     private fun isStreamUrl(s: StreamResult): Boolean =
         s.url.contains(".m3u8", true) || s.url.contains(".mpd", true) || s.url.contains(".mp4", true)
 }
+
+// ==========================================================================================
+// TORRENTIO (Türkçe dublaj + altyazi, başka dil yok)
+// ==========================================================================================
+
+/** Title'da Türkçe işaret var mi ve başka dil işaret yok mu? */
+fun isTurkishOnly(title: String): Boolean {
+    val t = title.lowercase()
+    val hasTr = t.contains("🇹🇷") || t.contains("turkish") || t.contains("türkçe") || t.contains("turkce") ||
+        t.contains("dublaj") || t.contains("altyazı") || t.contains("altyazi") ||
+        Regex("\\btr\\b").containsMatchIn(t)
+    if (!hasTr) return false
+    val foreign = listOf(
+        "🇬🇧","🇷🇺","🇮🇹","🇪🇸","🇵🇹","🇫🇷","🇩🇪","🇯🇵","🇰🇷","🇨🇳","🇳🇱","🇵🇱","🇨🇿","🇭🇺","🇧🇬","🇺🇦",
+        "🇩🇰","🇸🇪","🇳🇴","🇸🇦","🇮🇩","🇷🇸","🇭🇷","🇸🇮","🇸🇰","🇷🇴","🇬🇷","🇹🇭","🇻🇳","🇮🇳","🇵🇰","🇧🇩",
+        "🇱🇰","🇳🇵","🇲🇲","🇰🇭","🇱🇦","🇲🇳","🇰🇿","🇺🇿","🇹🇯","🇰🇬","🇹🇲","🇦🇿","🇬🇪","🇦🇲","🇦🇱","🇲🇰",
+        "🇧🇦","🇲🇪","🇱🇹","🇱🇻","🇪🇪","🇮🇸","🇫🇴","🇬🇱","🇸🇲","🇲🇨","🇱🇺","🇧🇪","🇨🇭","🇦🇹","multi","dual",
+        "eng","rus","ita","spa","por","fre","ger","jpn","kor","chi","dut","pol","cze","hun","bul","ukr",
+        "dan","swe","nor","gre","tha","vie","ind","hin","ara","per","urd","tam","tel","mar","guj","pun",
+        "ben","mal","kan","odi","asm","nep","sin","bur","khm","lao","mon","kaz","uzb","taj","kir","tuk",
+        "aze","geo","arm","alb","mkd","bos","srp","hrv","slv","slk","lit","lav","est","isl"
+    )
+    for (f in foreign) if (t.contains(f)) return false
+    return true
+}
+
+fun buildMagnet(infoHash: String, title: String, sources: JsonNode?): String {
+    val sb = StringBuilder("magnet:?xt=urn:btih:").append(infoHash)
+    sb.append("&dn=").append(enc(title))
+    val trackers = LinkedHashSet<String>()
+    sources?.forEach { n -> n.asText(null)?.let { trackers.add(it) } }
+    trackers.add("udp://tracker.openbittorrent.com:80/announce")
+    trackers.add("udp://tracker.opentrackr.org:1337/announce")
+    for (tr in trackers) sb.append("&tr=").append(enc(tr))
+    return sb.toString()
+}
+
+/** Torrentio'dan Türkçe-only magnet linkler döner. */
+suspend fun fetchTorrentioStreams(imdbId: String, isTv: Boolean, season: Int?, episode: Int?): List<StreamResult> {
+    val type = if (isTv) "series" else "movie"
+    val id = if (isTv && season != null && episode != null) "$imdbId:$season:$episode" else imdbId
+    val url = "https://torrentio.strem.fun/stream/$type/$id.json"
+    val (code, body) = httpGetResp(url)
+    if (code != 200 || body.isBlank()) return emptyList()
+    val json = jsonLooseParse(body) ?: return emptyList()
+    val streams = json.get("streams") ?: return emptyList()
+    val out = ArrayList<StreamResult>()
+    for (n in streams) {
+        val title = n.str("title") ?: continue
+        val infoHash = n.str("infoHash") ?: continue
+        if (!isTurkishOnly(title)) continue
+        val magnet = buildMagnet(infoHash, title, n.get("sources"))
+        out.add(StreamResult(provider = "Torrentio", url = magnet, quality = null, isM3u8 = false))
+    }
+    return out
+}
