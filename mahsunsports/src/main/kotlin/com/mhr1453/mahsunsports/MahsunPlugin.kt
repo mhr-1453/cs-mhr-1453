@@ -68,14 +68,14 @@ class MahsunSportsProvider : MainAPI() {
         }
         return newLiveSearchResponse(display, toUrl(), TvType.Live, fix = false) {
             this.lang = "tr"
-            this.posterUrl = MAHSUN_ICON
+            this.posterUrl = MahsunScraper.logoFor(title, category)
         }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val ev = parseEventUrl(url) ?: return null
         return newLiveStreamLoadResponse(ev.title, url, url) {
-            posterUrl = MAHSUN_ICON
+            posterUrl = MahsunScraper.logoFor(ev.title, ev.category)
             plot = if (ev.isChannel) {
                 "7/24 canlı yayın."
             } else {
@@ -102,7 +102,7 @@ class MahsunSportsProvider : MainAPI() {
     ): Boolean {
         val ev = parseEventUrl(data) ?: return false
         val streams = try {
-            MahsunStreams.resolve(ev.id)
+            MahsunStreams.resolve(ev.id, ev.toUrl())
         } catch (_: Exception) {
             emptyList()
         }
