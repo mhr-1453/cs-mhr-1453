@@ -10,6 +10,39 @@ const val MAHSUN_SITE = "https://mahsunsports66.xyz/"
 const val MAHSUN_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
+private const val LOGO_BASE = "https://raw.githubusercontent.com/tv-logo/tv-logos/main/"
+
+// TV kanali adi -> logo adresi (tv-logo/tv-logos deposu). Listede olmayan kanallar icin
+// logoFor() harfli bir gorsel uretir.
+private val MAHSUN_LOGOLAR = mapOf(
+    "BeIN Sports 1" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-1-hz-int.png",
+    "BeIN Sports 2" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-2-hz-int.png",
+    "BeIN Sports 3" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-3-hz-int.png",
+    "BeIN Sports 4" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-4-hz-int.png",
+    "BeIN Sports 5" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-5-hz-int.png",
+    "BeIN Sports Max 1" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-1-max-hz-int.png",
+    "BeIN Sports Max 2" to LOGO_BASE + "countries/international/beinsports/old/horizontal/bein-sports-2-max-hz-int.png",
+    "S Sport" to LOGO_BASE + "countries/turkey/s-sport-tr.png",
+    "S Sport 2" to LOGO_BASE + "countries/turkey/s-sport-2-tr.png",
+    "S Sport Plus" to LOGO_BASE + "countries/turkey/s-sport-plus-tr.png",
+    "Euro Sport 1" to LOGO_BASE + "countries/united-kingdom/eurosport-1-uk.png",
+    "Euro Sport 2" to LOGO_BASE + "countries/united-kingdom/eurosport-2-uk.png",
+    "iDMAN Tv" to LOGO_BASE + "countries/azerbaijan/idman-tv-tr.png",
+    "Trt 1" to LOGO_BASE + "countries/turkey/trt-1-tr.png",
+    "Trt Spor" to LOGO_BASE + "countries/turkey/trt-spor-tr.png",
+    "Trt Spor Yıldız" to LOGO_BASE + "countries/turkey/trt-spor-yildiz-tr.png",
+    "Atv" to LOGO_BASE + "countries/turkey/atv-tr.png",
+    "A Spor" to LOGO_BASE + "countries/turkey/a-spor-tr.png",
+    "A2" to LOGO_BASE + "countries/turkey/a2-tr.png",
+    "Tjk Tv" to LOGO_BASE + "countries/turkey/tjk-tv-tr.png",
+    "Nba Tv" to LOGO_BASE + "countries/united-states/nba-tv-us.png",
+    "Tv8" to LOGO_BASE + "countries/turkey/tv8-tr.png",
+    "Tv8,5" to LOGO_BASE + "countries/turkey/tv85-tr.png",
+    "Fb Tv" to LOGO_BASE + "countries/turkey/fenerbahce-tv-tr.png",
+    "Gs Tv" to LOGO_BASE + "countries/turkey/galatasaray-tv-tr.png",
+    "Sports Tv" to LOGO_BASE + "countries/turkey/sports-tv-tr.png"
+)
+
 private val MAHSUN_SOURCES = listOf(
     "karsilasmalar" to "hepsi",
     "futbolMatches" to "futbol",
@@ -125,6 +158,14 @@ object MahsunScraper {
             if (seen.add(e.id + "|" + e.title + "|" + e.time)) out.add(e)
         }
         return out
+    }
+
+    /** TV kanallari icin logo; bilinmeyen kanalda adin harfleriyle gorsel uretir. */
+    fun logoFor(title: String, category: String): String {
+        if (category != "tv") return MAHSUN_ICON
+        MAHSUN_LOGOLAR[title]?.let { return it }
+        return "https://ui-avatars.com/api/?name=" + enc(title) +
+            "&size=256&background=1f2937&color=ffffff&bold=true&length=4&format=png"
     }
 
     fun categoryLabel(category: String): String = when (category) {
@@ -423,12 +464,18 @@ data class MahsunStream(val url: String, val referer: String)
 
 object MahsunStreams {
     private const val STREAMSPORT = "https://streamsport365.com"
+    private const val PRIME = "https://prime.yalandunya453.cfd"
 
+    // event.html base listesi bos donerse denenecek adresler.
     private val FALLBACK_BASES = listOf(
+        "https://andro.lordy263.click/checklist/",
+        "https://andro.lordy265.click/checklist/",
+        "https://andro.lordy267.click/checklist/",
+        "https://andro.lordy299.click/checklist/",
         "https://andro.evrenesoglu257.click/checklist/",
-        "https://andro.lordy253.click/checklist/",
-        "https://andro.lordy255.click/checklist/",
-        "https://andro.lordy257.click/checklist/"
+        "https://andro.lordy257.click/checklist/",
+        "https://andro.lordy259.click/checklist/",
+        "https://andro.lordy261.click/checklist/"
     )
 
     @Volatile
@@ -437,27 +484,19 @@ object MahsunStreams {
     @Volatile
     private var basesAt = 0L
 
-    /** event.html'deki kural: yayin yolu <id>.m3u8. Bilinmeyen id icin yayin yok. */
-    private fun streamPath(id: String): String? {
-        val clean = id.trim()
-        if (clean.isEmpty()) return null
-        return when {
-            clean.startsWith("androstreamlive") || clean.startsWith("facebooklive") -> "$clean.m3u8"
-            else -> null
-        }
-    }
-
-    private suspend fun bases(): List<String> {
+    // event.html'deki base listesi; onbellek 10 dakika tutulur.
+    private suspend fun bases(eventUrl: String?): List<String> {
         val now = System.currentTimeMillis()
         if (basesCache.isNotEmpty() && now - basesAt < 10 * 60_000L) return basesCache
-        val html = getText(MAHSUN_SITE + "event.html?id=androstreamlivebs1", MAHSUN_SITE)
+        val hedef = eventUrl ?: (MAHSUN_SITE + "event.html?id=androstreamlivebs1")
+        val html = getText(hedef, MAHSUN_SITE)
         val parsed = parseBases(html)
+        val liste = (parsed + FALLBACK_BASES).distinct()
         if (parsed.isNotEmpty()) {
-            basesCache = parsed
+            basesCache = liste
             basesAt = now
-            return parsed
         }
-        return if (basesCache.isNotEmpty()) basesCache else FALLBACK_BASES
+        return if (basesCache.isNotEmpty()) basesCache else liste
     }
 
     private fun parseBases(html: String?): List<String> {
@@ -468,30 +507,60 @@ object MahsunStreams {
             .toList()
     }
 
-    /** Calisan HLS adresleri; ilk eleman calistigi dogrulanan ilk base'tir. */
-    suspend fun resolve(id: String): List<MahsunStream> {
-        // Spor maclari: androstreamlivech<id> -> streamsport365 cinema API.
+    /**
+     * Calisan HLS adresleri.
+     * Spor maclari streamsport365/prime API'sinden, digerleri <base>/checklist/<id>.m3u8 yolundan gelir.
+     */
+    suspend fun resolve(id: String, eventUrl: String? = null): List<MahsunStream> {
+        val out = ArrayList<MahsunStream>()
+
+        // 1) androstreamlivech<id> -> cinema veya prime API.
         if (id.startsWith("androstreamlivech")) {
             val videoId = id.removePrefix("androstreamlivech").removePrefix("stream")
             if (videoId.isNotEmpty()) {
-                val yayin = cinemaApi(videoId) ?: primeApi(videoId)
-                if (!yayin.isNullOrBlank()) return listOf(MahsunStream(yayin, "$STREAMSPORT/"))
+                val primeRef = "$PRIME/"
+                val cinemaRef = "$STREAMSPORT/"
+                // Sitedeki kural: 1/3/4/8 ile baslayan kimlikler prime uzerinden oynatilir.
+                val sira = if (Regex("^[1348]").containsMatchIn(videoId)) {
+                    listOf(primeApi(videoId) to primeRef, cinemaApi(videoId) to cinemaRef)
+                } else {
+                    listOf(cinemaApi(videoId) to cinemaRef, primeApi(videoId) to primeRef)
+                }
+                for ((yayin, ref) in sira) {
+                    if (!yayin.isNullOrBlank() && calisiyorMu(yayin, ref)) {
+                        out.add(MahsunStream(yayin, ref))
+                        break
+                    }
+                }
+            }
+            if (out.isNotEmpty()) return out
+        }
+
+        // 2) androstreamlive... / facebooklive... -> <base>/<id>.m3u8
+        if (out.isEmpty() && (id.startsWith("androstreamlive") || id.startsWith("facebooklive"))) {
+            val yollar = ArrayList<String>()
+            // Sitede bs1 normalde mahsuntok.m3u8 dosyasini oynatir.
+            if (id == "androstreamlivebs1" || id == "facebooklivebs1") yollar.add("mahsuntok.m3u8")
+            yollar.add("$id.m3u8")
+            if (id.startsWith("androstreamlive")) {
+                yollar.add("facebooklive" + id.removePrefix("androstreamlive") + ".m3u8")
+            }
+            for (base in bases(eventUrl)) {
+                for (yol in yollar) {
+                    val aday = base + yol
+                    if (calisiyorMu(aday, MAHSUN_SITE)) {
+                        out.add(MahsunStream(aday, MAHSUN_SITE))
+                        break
+                    }
+                }
+                if (out.isNotEmpty()) break
+            }
+            if (out.isEmpty()) {
+                // Kontrol basarisiz olsa da siteyi taklit et: ilk base'i oynaticiya ver.
+                bases(eventUrl).firstOrNull()?.let { out.add(MahsunStream(it + "$id.m3u8", MAHSUN_SITE)) }
             }
         }
 
-        val path = streamPath(id) ?: return emptyList()
-        val out = ArrayList<MahsunStream>()
-        for (base in bases()) {
-            val url = base + path
-            val body = getText(url, MAHSUN_SITE)
-            if (!body.isNullOrBlank() && body.trimStart().startsWith("#EXTM3U")) {
-                if (out.none { it.url == url }) out.add(MahsunStream(url, MAHSUN_SITE))
-            }
-        }
-        if (out.isEmpty()) {
-            // Kontrol basarisiz olsa da siteyi taklit et: ilk base'i oynaticiya ver.
-            bases().firstOrNull()?.let { out.add(MahsunStream(it + path, MAHSUN_SITE)) }
-        }
         return out
     }
 
@@ -521,14 +590,54 @@ object MahsunStreams {
         }
     }
 
-    /** Bazi kimlikler prime.yalandunya453.cfd uzerinden oynatilir. */
+    /**
+     * Bazi kimlikler prime.yalandunya453.cfd uzerinden oynatilir.
+     * Sayfadaki MEDIA_BOOTSTRAP bilgisiyle /api/play adresinden HLS adresini alir.
+     */
     private suspend fun primeApi(videoId: String): String? {
         return try {
-            val html = app.get("https://prime.yalandunya453.cfd/stream/$videoId", referer = MAHSUN_SITE).text
-            Regex("""https?://[^"'\s\\]+\.m3u8[^"'\s\\]*""").find(html)?.value?.replace("\\/", "/")
+            val sayfaUrl = "$PRIME/stream/$videoId"
+            val html = app.get(sayfaUrl, referer = MAHSUN_SITE, headers = mapOf("User-Agent" to MAHSUN_UA)).text
+            val m = Regex("""window\.MEDIA_BOOTSTRAP\s*=\s*(\{.*?\})\s*;""", RegexOption.DOT_MATCHES_ALL).find(html)
+                ?: return null
+            val boot = org.json.JSONObject(m.groupValues[1])
+            val base = boot.optString("baseUrl").trimEnd('/')
+            val streamId = boot.optString("stream_id")
+            val token = boot.optString("auth_token")
+            val cid = boot.optString("cid").ifEmpty { "prime" }
+            if (base.isEmpty() || streamId.isEmpty() || token.isEmpty()) return null
+
+            val parametreler = StringBuilder()
+                .append("id=").append(enc(streamId))
+                .append("&auth_token=").append(enc(token))
+                .append("&cid=").append(enc(cid))
+                .append("&locale=en")
+            boot.optJSONObject("groupPlayback")?.optString("grant")?.takeIf { it.isNotBlank() }?.let {
+                parametreler.append("&group_grant=").append(enc(it))
+            }
+
+            val govde = app.get(
+                "$base/api/play?$parametreler",
+                referer = sayfaUrl,
+                headers = mapOf("Accept" to "application/json", "User-Agent" to MAHSUN_UA)
+            ).text
+            val json = org.json.JSONObject(govde)
+            if (json.optString("delivery").equals("flv", ignoreCase = true)) return null
+            var pu = json.optString("playback_url")
+            if (pu.isBlank()) return null
+            if (!pu.startsWith("http")) {
+                pu = base + (if (pu.startsWith("/")) pu else "/$pu")
+            }
+            pu
         } catch (_: Exception) {
             null
         }
+    }
+
+    // Verilen adresin gercek bir m3u8 listesi dondurdugunu kontrol eder.
+    private suspend fun calisiyorMu(url: String, refererUrl: String): Boolean {
+        val body = getText(url, refererUrl) ?: return false
+        return body.contains("#EXTM3U")
     }
 
     private suspend fun getText(url: String, referer: String): String? {
