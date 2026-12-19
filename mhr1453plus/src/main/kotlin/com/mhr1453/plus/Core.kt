@@ -779,7 +779,6 @@ object Tmdb {
             year = yearOf(date),
             plot = json.str("overview")?.takeIf { it.isNotBlank() },
             poster = posterUrl(json.str("poster_path")),
-            backdrop = backdropUrl(json.str("backdrop_path")),
             logo = bestLogo(images),
             rating = json.dblVal("vote_average"),
             genres = genres,
@@ -981,7 +980,17 @@ fun isTurkishOnly(title: String): Boolean {
         "ben","mal","kan","odi","asm","nep","sin","bur","khm","lao","mon","kaz","uzb","taj","kir","tuk",
         "aze","geo","arm","alb","mkd","bos","srp","hrv","slv","slk","lit","lav","est","isl"
     )
-    for (f in foreign) if (t.contains(f)) return false
+    for (f in foreign) {
+        // Emoji bayraklari dogrudan alt string olarak aranir; harf kodlari
+        // (eng, rus, ...) kelime siniri ile aranir, boylece "sinifi", "sinema"
+        // gibi Turkce kelimelerde yanlis pozitif olusmaz.
+        val first = f.firstOrNull()
+        if (first != null && first.isLetter()) {
+            if (Regex("\\b" + Regex.escape(f) + "\\b").containsMatchIn(t)) return false
+        } else {
+            if (t.contains(f)) return false
+        }
+    }
     return true
 }
 
