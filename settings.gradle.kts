@@ -1,10 +1,8 @@
 rootProject.name = "mhr-1453-repo"
 
 // Extension module folder is "mhr1453plus"; its CloudStream plugin name is "mhr1453+".
-// New module "mahsunsports" is published as "MahsunSports".
 val renamed = mapOf(
-    "mhr1453plus" to "mhr1453+",
-    "mahsunsports" to "MahsunSports"
+    "mhr1453plus" to "mhr1453+"
 )
 
 File(rootDir, ".").eachDir { dir ->
