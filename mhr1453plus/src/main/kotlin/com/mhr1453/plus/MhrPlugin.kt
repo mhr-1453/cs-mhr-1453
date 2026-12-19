@@ -1,16 +1,129 @@
 package com.mhr1453.plus
 
 import android.content.Context
+import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.ErrorLoadingException
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.newEpisode
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.utils.ExtractorLink
 
 @CloudstreamPlugin
 class MhrPlugin : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(PowerSinemaProvider())
-        registerMainAPI(SuperFilmIzleProvider())
-        registerMainAPI(JetFilmIzleProvider())
-        registerMainAPI(HDFilmDelisiProvider())
-        registerMainAPI(FullHDFilmizleseneProvider())
+        registerMainAPI(MhrPlusProvider())
+    }
+}
+
+/**
+ * mhr1453+: tek saglayici. Ana sayfa ve arama TMDb'den gelir.
+ * Film/dizi acilinca kaynaklar PowerSinema, SuperFilmIzle, JetFilmIzle,
+ * HDFilmDelisi ve FullHDFilmizlesene uzerinde sirayla aranir.
+ */
+class MhrPlusProvider : MhrBaseProvider() {
+    override var name = "mhr1453+"
+    override var mainUrl = "https://www.themoviedb.org"
+
+    private fun sites(): List<MainAPI> = listOf(
+        PowerSinemaProvider(),
+        SuperFilmIzleProvider(),
+        JetFilmIzleProvider(),
+        HDFilmDelisiProvider(),
+        FullHDFilmizleseneProvider()
+    )
+
+    override suspend fun resolveSiteUrl(meta: MediaMeta): String? = null
+
+    override suspend fun buildLoad(meta: MediaMeta, tmdbUrl: String): LoadResponse {
+        if (meta.kind == "tv") {
+            val episodes = ArrayList<Episode>()
+            for ((sn, count) in meta.seasons) {
+                for (ep in 1..count) {
+                    episodes.add(newEpisode("$tmdbUrl|$sn|$ep", {
+                        this.season = sn
+                        this.episode = ep
+                        this.name = "S$sn B${pad2(ep)}"
+                    }, fix = false))
+                }
+            }
+            if (episodes.isEmpty()) throw ErrorLoadingException("mhr1453+: bölüm bilgisi bulunamadı")
+            return newTvSeriesLoadResponse(meta.title, tmdbUrl, TvType.TvSeries, episodes) {
+                applyMeta(meta)
+            }
+        }
+        return newMovieLoadResponse(meta.title, tmdbUrl, TvType.Movie, tmdbUrl) {
+            applyMeta(meta)
+        }
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val parts = data.split("|")
+        val tmdbUrl = parts[0]
+        val season = parts.getOrNull(1)?.toIntOrNull()
+        val episode = parts.getOrNull(2)?.toIntOrNull()
+
+        var found = false
+        for (site in sites()) {
+            val siteFound = try {
+                emitFromSite(site, tmdbUrl, season, episode, subtitleCallback, callback)
+            } catch (_: Exception) {
+                false
+            }
+            if (siteFound) found = true
+        }
+        return found
+    }
+
+    /** Bir sitenin sayfasini bulur ve oynatma baglantilarini disariya verir. */
+    private suspend fun emitFromSite(
+        site: MainAPI,
+        tmdbUrl: String,
+        season: Int?,
+        episode: Int?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val loaded = try {
+            site.load(tmdbUrl)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+
+        if (loaded is TvSeriesLoadResponse) {
+            val s = season ?: 1
+            val e = episode ?: 1
+            var target = loaded.episodes.filter { it.season == s && it.episode == e }
+            if (target.isEmpty()) target = loaded.episodes.filter { it.episode == e }
+            var found = false
+            for (ep in target) {
+                val ok = try {
+                    site.loadLinks(ep.data, false, subtitleCallback, callback)
+                } catch (_: Exception) {
+                    false
+                }
+                if (ok) found = true
+            }
+            return found
+        }
+
+        val movie = loaded as? MovieLoadResponse ?: return false
+        return try {
+            site.loadLinks(movie.dataUrl, false, subtitleCallback, callback)
+        } catch (_: Exception) {
+            false
+        }
     }
 }
