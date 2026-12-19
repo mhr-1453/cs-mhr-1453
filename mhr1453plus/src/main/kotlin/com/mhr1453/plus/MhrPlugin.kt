@@ -119,7 +119,8 @@ class MhrPlusProvider : MhrBaseProvider() {
         }
 
         // Torrentio: yalnızca Türkçe dublaj/altyazı, başka dil yok (magnet)
-        try {
+        if (MhrSettings.isOpen("torrentio")) {
+            try {
             val parsed = parseTmdbUrl(tmdbUrl)
             if (parsed != null) {
                 val meta = Tmdb.details(parsed.first, parsed.second)
@@ -143,6 +144,7 @@ class MhrPlusProvider : MhrBaseProvider() {
                 }
             }
         } catch (_: Exception) {
+        }
         }
         return found
     }
