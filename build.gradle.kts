@@ -43,7 +43,11 @@ subprojects {
     }
 
     android {
-        namespace = "com.mhr1453.plus"
+        namespace = if (project.name == "mhr1453+") {
+            "com.mhr1453.plus"
+        } else {
+            "com.mhr1453." + project.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+        }
 
         defaultConfig {
             minSdk = 21
