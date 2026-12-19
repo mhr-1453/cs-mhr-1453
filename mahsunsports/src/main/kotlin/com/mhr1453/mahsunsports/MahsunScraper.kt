@@ -77,7 +77,7 @@ data class MahsunEvent(
     /** Eslesme bilgisi ve yayin kimligi sorgu parametrelerinde tasinir. */
     fun toUrl(): String {
         val ayirac = if (url.contains("?")) "&" else "?"
-        return url + ayirac + "title=" + enc(title)
+        return url + ayirac + "title=" + enc(title) + "&live=" + live
     }
 }
 

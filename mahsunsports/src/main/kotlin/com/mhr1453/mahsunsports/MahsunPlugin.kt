@@ -12,6 +12,8 @@ import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newLiveSearchResponse
 import com.lagradost.cloudstream3.newLiveStreamLoadResponse
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -37,7 +39,7 @@ class MahsunSportsProvider : MainAPI() {
     override var name = "MahsunSports"
     override var lang = "tr"
     override val hasMainPage = true
-    override val supportedTypes = setOf(TvType.Live)
+    override val supportedTypes = setOf(TvType.Live, TvType.Video)
 
     override val mainPage = mainPageOf(
         "hepsi" to "Tüm Maçlar",
@@ -68,18 +70,37 @@ class MahsunSportsProvider : MainAPI() {
             time.isNotBlank() -> "$title ($time)"
             else -> title
         }
-        return newLiveSearchResponse(display, toUrl(), TvType.Live, fix = false) {
-            this.lang = "tr"
-            this.posterUrl = MahsunScraper.posterUrl(title, category, time, league)
+        val poster = MahsunScraper.posterUrl(title, category, time, league)
+        return if (live) {
+            newLiveSearchResponse(display, toUrl(), TvType.Live, fix = false) {
+                this.lang = "tr"
+                this.posterUrl = poster
+            }
+        } else {
+            newMovieSearchResponse(display, toUrl(), TvType.Video, fix = false) {
+                this.posterUrl = poster
+            }
         }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val baslik = urlParam(url, "title")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
             ?.takeIf { it.isNotBlank() } ?: "Canlı Yayın"
-        return newLiveStreamLoadResponse(baslik, url, url) {
-            posterUrl = MahsunScraper.posterForLoad(baslik)
-            plot = "Canlı yayın"
+        val id = urlParam(url, "id")
+        val live = urlParam(url, "live")?.equals("true", ignoreCase = true)
+            ?: MahsunScraper.events().firstOrNull { it.id == id }?.live
+            ?: false
+        val poster = MahsunScraper.posterForLoad(baslik)
+        return if (live) {
+            newLiveStreamLoadResponse(baslik, url, url) {
+                posterUrl = poster
+                plot = "Canlı yayın"
+            }
+        } else {
+            newMovieLoadResponse(baslik, url, TvType.Video, url) {
+                posterUrl = poster
+                plot = "Yayın"
+            }
         }
     }
 
