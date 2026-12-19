@@ -19,6 +19,8 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 @CloudstreamPlugin
 class MhrPlugin : Plugin() {
     override fun load(context: Context) {
+        MhrSettings.init(context)
+        openSettings = { ctx -> MhrSettings.showDialog(ctx) }
         registerMainAPI(MhrPlusProvider())
     }
 }
@@ -27,23 +29,14 @@ class MhrPlugin : Plugin() {
  * mhr1453+: tek saglayici. Ana sayfa ve arama TMDb'den gelir.
  * Film/dizi acilinca kaynaklar PowerSinema, SuperFilmIzle, JetFilmIzle,
  * HDFilmDelisi, FullHDFilmizlesene, Filmmodu, FilmIzleBaba, Dizi89 ve
- * FilmIzyon uzerinde sirayla aranir.
+ * FilmIzyon uzerinde sirayla aranir. Sira ve acik/kapali durum ayar
+ * ekranindan degistirilir (MhrSettings).
  */
 class MhrPlusProvider : MhrBaseProvider() {
     override var name = "mhr1453+"
     override var mainUrl = "https://www.themoviedb.org"
 
-    private fun sites(): List<MainAPI> = listOf(
-        PowerSinemaProvider(),
-        SuperFilmIzleProvider(),
-        JetFilmIzleProvider(),
-        HDFilmDelisiProvider(),
-        FullHDFilmizleseneProvider(),
-        FilmmoduProvider(),
-        FilmIzleBabaProvider(),
-        Dizi89Provider(),
-        FilmizyonProvider()
-    )
+    private fun sites(): List<MainAPI> = MhrSettings.providers()
 
     override suspend fun resolveSiteUrl(meta: MediaMeta): String? = null
 
