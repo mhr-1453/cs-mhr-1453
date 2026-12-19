@@ -40,7 +40,8 @@ object MhrSettings {
         "filmmodu" to "Filmmodu",
         "filmizlebaba" to "FilmIzleBaba",
         "dizi89" to "Dizi89",
-        "filmizyon" to "FilmIzyon"
+        "filmizyon" to "FilmIzyon",
+        "torrentio" to "Torrentio"
     )
 
     private val factories: Map<String, () -> MainAPI> = mapOf(
@@ -56,6 +57,9 @@ object MhrSettings {
     )
 
     val allIds: List<String> = titles.keys.toList()
+
+    /** Bir kaynağın açık olup olmadığı. */
+    fun isOpen(id: String): Boolean = !off.contains(id)
 
     private var context: Context? = null
     private var order: List<String> = allIds
