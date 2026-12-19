@@ -52,7 +52,7 @@ class SuperFilmIzleProvider : MhrBaseProvider() {
             if (!seen.add(url)) continue
             val block = m.groupValues[2]
             val title = Regex("<h3[^>]*>([^<]+)</h3>").find(block)?.groupValues?.get(1)?.trim() ?: continue
-            val yearStr = Regex("""text-xs text-content-muted">([^<]+)<""").find(block)?.groupValues?.get(1)?.trim()
+            val yearStr = Regex("text-xs text-content-muted\">([^<]+)<").find(block)?.groupValues?.get(1)?.trim()
             out.add(Card(decodeEntities(title), url, yearOf(yearStr)))
         }
         return out
@@ -165,8 +165,8 @@ class SuperFilmIzleProvider : MhrBaseProvider() {
         for ((url, block) in blocks) {
             val se = parseEpisodeUrl(url) ?: continue
             val t = Regex("<h3[^>]*>([^<]+)</h3>").find(block)?.groupValues?.get(1)
-                ?: Regex("""<p[^>]*class="[^"]*font-semibold[^"]*"[^>]*>([^<]+)</p>""").find(block)?.groupValues?.get(1)
-                ?: Regex("""<img[^>]*alt="([^"]+)"""").find(block)?.groupValues?.get(1)
+                ?: Regex("<p[^>]*class=\"[^\"]*font-semibold[^\"]*\"[^>]*>([^<]+)</p>").find(block)?.groupValues?.get(1)
+                ?: Regex("<img[^>]*alt=\"([^\"]+)\"").find(block)?.groupValues?.get(1)
             eps.add(SiteEpisode(se.first, se.second, url, t?.let { decodeEntities(it.trim()) }))
         }
         eps.sortWith(compareBy({ it.season }, { it.episode }))
@@ -179,10 +179,10 @@ class SuperFilmIzleProvider : MhrBaseProvider() {
         val out = ArrayList<Candidate>()
         val seen = HashSet<String>()
 
-        val coreHosts = Regex("""src="(https?://[^/?"]+)/(?:e/c|assets/js/core)[.]js""")
+        val coreHosts = Regex("src=\"(https?://[^/?\"]+)/(?:e/c|assets/js/core)[.]js\"")
             .findAll(html).map { it.groupValues[1] }.toList()
 
-        for (m in Regex("""data-pv="([^"]+)""").findAll(html)) {
+        for (m in Regex("data-pv=\"([^\"]+)\"").findAll(html)) {
             val slug = m.groupValues[1]
             for (h in coreHosts) {
                 val u = "$h/assets/js/s.php?s=${enc(slug)}"
@@ -190,7 +190,7 @@ class SuperFilmIzleProvider : MhrBaseProvider() {
             }
         }
 
-        for (m in Regex("""<iframe[^>]*src="(https?://[^"]+/embed/[^"]+)""").findAll(html)) {
+        for (m in Regex("<iframe[^>]*src=\"(https?://[^\"]+/embed/[^\"]+)\"").findAll(html)) {
             val src = m.groupValues[1]
             val host = originOf(src)
             if (seen.add(src)) {
@@ -250,7 +250,7 @@ class SuperFilmIzleProvider : MhrBaseProvider() {
             }
             return Resolved(stream, subs, json.str("title") ?: "", cand.kind)
         }
-        val direct = Regex("""(https?://[^"'\s]+?[.]m3u8[^"'\s]*)""").find(body)?.groupValues?.get(1)
+        val direct = Regex("(https?://[^\"'\\s]+?[.]m3u8[^\"'\\s]*)").find(body)?.groupValues?.get(1)
         if (direct != null) return Resolved(direct, emptyList(), "", cand.kind)
         return null
     }
