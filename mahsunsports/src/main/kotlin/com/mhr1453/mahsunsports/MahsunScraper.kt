@@ -419,12 +419,16 @@ object MahsunScraper {
     }
 }
 
+data class MahsunStream(val url: String, val referer: String)
+
 object MahsunStreams {
+    private const val STREAMSPORT = "https://streamsport365.com"
+
     private val FALLBACK_BASES = listOf(
         "https://andro.evrenesoglu257.click/checklist/",
         "https://andro.lordy253.click/checklist/",
         "https://andro.lordy255.click/checklist/",
-        "https://andro.lordy247.click/checklist/"
+        "https://andro.lordy257.click/checklist/"
     )
 
     @Volatile
@@ -446,7 +450,7 @@ object MahsunStreams {
     private suspend fun bases(): List<String> {
         val now = System.currentTimeMillis()
         if (basesCache.isNotEmpty() && now - basesAt < 10 * 60_000L) return basesCache
-        val html = getText(MAHSUN_SITE + "event.html?id=androstreamlivebs1")
+        val html = getText(MAHSUN_SITE + "event.html?id=androstreamlivebs1", MAHSUN_SITE)
         val parsed = parseBases(html)
         if (parsed.isNotEmpty()) {
             basesCache = parsed
@@ -458,34 +462,79 @@ object MahsunStreams {
 
     private fun parseBases(html: String?): List<String> {
         if (html.isNullOrBlank()) return emptyList()
-        val block = Regex("""this\.baseurls\s*=\s*\[([^\]]*)\]""").find(html)?.groupValues?.get(1)
-            ?: return emptyList()
-        val out = ArrayList<String>()
-        for (m in Regex("""["'](https?://[^"']+)["']""").findAll(block)) {
-            val u = m.groupValues[1].trim()
-            if (u.isNotEmpty()) out.add(if (u.endsWith("/")) u else "$u/")
-        }
-        return out
+        return Regex("""https?://[A-Za-z0-9.\-]+/checklist/""").findAll(html)
+            .map { it.value }
+            .distinct()
+            .toList()
     }
 
     /** Calisan HLS adresleri; ilk eleman calistigi dogrulanan ilk base'tir. */
-    suspend fun resolve(id: String): List<String> {
+    suspend fun resolve(id: String): List<MahsunStream> {
+        // Spor maclari: androstreamlivech<id> -> streamsport365 cinema API.
+        if (id.startsWith("androstreamlivech")) {
+            val videoId = id.removePrefix("androstreamlivech").removePrefix("stream")
+            if (videoId.isNotEmpty()) {
+                val yayin = cinemaApi(videoId) ?: primeApi(videoId)
+                if (!yayin.isNullOrBlank()) return listOf(MahsunStream(yayin, "$STREAMSPORT/"))
+            }
+        }
+
         val path = streamPath(id) ?: return emptyList()
-        val out = ArrayList<String>()
+        val out = ArrayList<MahsunStream>()
         for (base in bases()) {
             val url = base + path
-            val body = getText(url)
+            val body = getText(url, MAHSUN_SITE)
             if (!body.isNullOrBlank() && body.trimStart().startsWith("#EXTM3U")) {
-                if (!out.contains(url)) out.add(url)
+                if (out.none { it.url == url }) out.add(MahsunStream(url, MAHSUN_SITE))
             }
+        }
+        if (out.isEmpty()) {
+            // Kontrol basarisiz olsa da siteyi taklit et: ilk base'i oynaticiya ver.
+            bases().firstOrNull()?.let { out.add(MahsunStream(it + path, MAHSUN_SITE)) }
         }
         return out
     }
 
-    private suspend fun getText(url: String): String? {
+    /** streamsport365.com API'sinden m3u8 adresini alir. */
+    private suspend fun cinemaApi(videoId: String): String? {
+        return try {
+            val govde = app.post(
+                "$STREAMSPORT/cinema",
+                headers = mapOf(
+                    "Content-Type" to "application/json",
+                    "Origin" to STREAMSPORT,
+                    "Referer" to "$STREAMSPORT/",
+                    "User-Agent" to MAHSUN_UA
+                ),
+                json = mapOf(
+                    "AppId" to "5000",
+                    "AppVer" to "1",
+                    "VpcVer" to "1.0.12",
+                    "Language" to "en",
+                    "Token" to "",
+                    "VideoId" to videoId
+                )
+            ).text
+            Regex(""""URL"\s*:\s*"([^"]+)"""").find(govde)?.groupValues?.get(1)?.replace("\\/", "/")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Bazi kimlikler prime.yalandunya453.cfd uzerinden oynatilir. */
+    private suspend fun primeApi(videoId: String): String? {
+        return try {
+            val html = app.get("https://prime.yalandunya453.cfd/stream/$videoId", referer = MAHSUN_SITE).text
+            Regex("""https?://[^"'\s\\]+\.m3u8[^"'\s\\]*""").find(html)?.value?.replace("\\/", "/")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun getText(url: String, referer: String): String? {
         val headers = mapOf(
             "User-Agent" to MAHSUN_UA,
-            "Referer" to MAHSUN_SITE,
+            "Referer" to referer,
             "Accept" to "application/vnd.apple.mpegurl,application/x-mpegURL,*/*"
         )
         return try {

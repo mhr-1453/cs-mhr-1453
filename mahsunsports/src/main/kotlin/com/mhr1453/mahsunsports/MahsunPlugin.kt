@@ -18,6 +18,8 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 
+const val MAHSUN_ICON = "https://www.google.com/s2/favicons?domain=mahsunsports66.xyz&sz=256"
+
 @CloudstreamPlugin
 class MahsunPlugin : Plugin() {
     override fun load(context: Context) {
@@ -66,12 +68,14 @@ class MahsunSportsProvider : MainAPI() {
         }
         return newLiveSearchResponse(display, toUrl(), TvType.Live, fix = false) {
             this.lang = "tr"
+            this.posterUrl = MAHSUN_ICON
         }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val ev = parseEventUrl(url) ?: return null
         return newLiveStreamLoadResponse(ev.title, url, url) {
+            posterUrl = MAHSUN_ICON
             plot = if (ev.isChannel) {
                 "7/24 canlı yayın."
             } else {
@@ -97,23 +101,23 @@ class MahsunSportsProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val ev = parseEventUrl(data) ?: return false
-        val urls = try {
+        val streams = try {
             MahsunStreams.resolve(ev.id)
         } catch (_: Exception) {
             emptyList()
         }
-        if (urls.isEmpty()) return false
+        if (streams.isEmpty()) return false
         var index = 0
-        for (u in urls) {
+        for (s in streams) {
             index++
             @Suppress("DEPRECATION")
             val link = ExtractorLink(
                 source = name,
                 name = if (index == 1) "$name | HLS" else "$name | HLS (Yedek $index)",
-                url = u,
-                referer = MAHSUN_SITE,
+                url = s.url,
+                referer = s.referer,
                 quality = Qualities.Unknown.value,
-                headers = mapOf("User-Agent" to MAHSUN_UA, "Referer" to MAHSUN_SITE),
+                headers = mapOf("User-Agent" to MAHSUN_UA, "Referer" to s.referer),
                 type = ExtractorLinkType.M3U8
             )
             callback(link)
