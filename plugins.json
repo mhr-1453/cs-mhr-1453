@@ -1,0 +1,22 @@
+[
+    {
+        "fileHash": "sha256-30f1f55c4c48110e2a5821ab17c03b4ea8c609325a6c121b4929981c3d2f3d23",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/mhr-1453/cs-mhr-1453",
+        "fileSize": 178192,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "mhr-1453"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 15,
+        "internalName": "mhr1453+",
+        "description": "T\u00fcrk\u00e7e film ve dizi kaynaklar\u0131 tek eklentide: PowerSinema, SuperFilmIzle, JetFilmIzle, HDFilmDelisi, FullHDFilmizlesene, Filmmodu, FilmIzleBaba, Dizi89 ve FilmIzyon. Metadata TMDb API ile gelir. B\u00f6l\u00fcmler TMDb foto\u011fraf\u0131, ad\u0131 ve \u00f6zeti ile listelenir. Ayar ekran\u0131ndan kaynaklar\u0131n s\u0131ras\u0131 de\u011fi\u015ftirilir ve kaynaklar a\u00e7\u0131l\u0131p kapat\u0131l\u0131r.",
+        "url": "https://raw.githubusercontent.com/mhr-1453/cs-mhr-1453/builds/mhr1453+.cs3",
+        "name": "mhr1453+"
+    }
+]
