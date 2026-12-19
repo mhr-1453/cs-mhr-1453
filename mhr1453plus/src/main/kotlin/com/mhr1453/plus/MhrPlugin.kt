@@ -26,7 +26,8 @@ class MhrPlugin : Plugin() {
 /**
  * mhr1453+: tek saglayici. Ana sayfa ve arama TMDb'den gelir.
  * Film/dizi acilinca kaynaklar PowerSinema, SuperFilmIzle, JetFilmIzle,
- * HDFilmDelisi ve FullHDFilmizlesene uzerinde sirayla aranir.
+ * HDFilmDelisi, FullHDFilmizlesene, Filmmodu, FilmIzleBaba, Dizi89 ve
+ * FilmIzyon uzerinde sirayla aranir.
  */
 class MhrPlusProvider : MhrBaseProvider() {
     override var name = "mhr1453+"
@@ -37,7 +38,11 @@ class MhrPlusProvider : MhrBaseProvider() {
         SuperFilmIzleProvider(),
         JetFilmIzleProvider(),
         HDFilmDelisiProvider(),
-        FullHDFilmizleseneProvider()
+        FullHDFilmizleseneProvider(),
+        FilmmoduProvider(),
+        FilmIzleBabaProvider(),
+        Dizi89Provider(),
+        FilmizyonProvider()
     )
 
     override suspend fun resolveSiteUrl(meta: MediaMeta): String? = null
