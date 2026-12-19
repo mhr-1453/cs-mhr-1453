@@ -16,6 +16,24 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.ExtractorLink
 
+data class EpisodeMeta(val name: String?, val overview: String?, val still: String?)
+
+/** Bir sezonun bolum bilgileri: ad, ozet ve bolum fotografi (TMDb). */
+private suspend fun fetchSeasonEpisodes(tvId: Int, season: Int): Map<Int, EpisodeMeta> {
+    val json = Tmdb.getJson("/tv/$tvId/season/$season") ?: return emptyMap()
+    val out = HashMap<Int, EpisodeMeta>()
+    json.get("episodes")?.forEach { e ->
+        val num = e.intVal("episode_number") ?: return@forEach
+        val still = e.str("still_path")
+        out[num] = EpisodeMeta(
+            name = e.str("name")?.takeIf { it.isNotBlank() },
+            overview = e.str("overview")?.takeIf { it.isNotBlank() },
+            still = if (still.isNullOrBlank()) null else TMDB_IMG + "w300" + still
+        )
+    }
+    return out
+}
+
 @CloudstreamPlugin
 class MhrPlugin : Plugin() {
     override fun load(context: Context) {
@@ -42,13 +60,28 @@ class MhrPlusProvider : MhrBaseProvider() {
 
     override suspend fun buildLoad(meta: MediaMeta, tmdbUrl: String): LoadResponse {
         if (meta.kind == "tv") {
+            val details = HashMap<Int, Map<Int, EpisodeMeta>>()
+            for ((sn, _) in meta.seasons) {
+                details[sn] = try {
+                    fetchSeasonEpisodes(meta.tmdbId, sn)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            }
             val episodes = ArrayList<Episode>()
             for ((sn, count) in meta.seasons) {
+                val byNumber = details[sn].orEmpty()
                 for (ep in 1..count) {
+                    val info = byNumber[ep]
+                    val desc = ArrayList<String>()
+                    info?.name?.let { desc.add(it) }
+                    info?.overview?.let { desc.add(it) }
                     episodes.add(newEpisode("$tmdbUrl|$sn|$ep", {
                         this.season = sn
                         this.episode = ep
-                        this.name = "S$sn B${pad2(ep)}"
+                        this.name = "$sn. Sezon $ep. Bölüm"
+                        this.posterUrl = info?.still ?: meta.backdrop ?: meta.poster
+                        this.description = desc.joinToString("\n\n").takeIf { it.isNotBlank() }
                     }, fix = false))
                 }
             }
