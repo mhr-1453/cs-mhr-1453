@@ -85,7 +85,7 @@ abstract class MhrBaseProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        return Tmdb.search(query).Map { it.toSearch(this) }
+        return Tmdb.search(query).map { it.toSearch(this) }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -196,4 +196,3 @@ abstract class MhrBaseProvider : MainAPI() {
     private fun isStreamUrl(s: StreamResult): Boolean =
         s.url.contains(".m3u8", true) || s.url.contains(".mpd", true) || s.url.contains(".mp4", true)
 }
-
