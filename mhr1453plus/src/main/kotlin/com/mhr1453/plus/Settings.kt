@@ -41,7 +41,7 @@ object MhrSettings {
         "filmizlebaba" to "FilmIzleBaba",
         "dizi89" to "Dizi89",
         "filmizyon" to "FilmIzyon",
-        "torrentio" to "Torrentio"
+        "dizitivi" to "Dizitivi"
     )
 
     private val factories: Map<String, () -> MainAPI> = mapOf(
@@ -53,7 +53,8 @@ object MhrSettings {
         "filmmodu" to { FilmmoduProvider() },
         "filmizlebaba" to { FilmIzleBabaProvider() },
         "dizi89" to { Dizi89Provider() },
-        "filmizyon" to { FilmizyonProvider() }
+        "filmizyon" to { FilmizyonProvider() },
+        "dizitivi" to { DizitiviProvider() }
     )
 
     val allIds: List<String> = titles.keys.toList()
