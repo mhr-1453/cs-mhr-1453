@@ -1,5 +1,5 @@
 // Use an integer for version numbers
-version = 10
+version = 11
 
 cloudstream {
     description = "Türkçe film ve dizi kaynakları tek eklentide: PowerSinema, SuperFilmIzle, JetFilmIzle, HDFilmDelisi, FullHDFilmizlesene, Filmmodu, FilmIzleBaba, Dizi89, FilmIzyon ve Dizitivi. Metadata TMDb API ile gelir. Bölümler TMDb fotoğrafı, adı ve özeti ile listelenir. Ayar ekranından kaynakların sırası değiştirilir ve kaynaklar açılıp kapatılır."
