@@ -23,13 +23,115 @@ class DizitiviProvider : MhrBaseProvider() {
     // ------------------------------------------------------------------ arama
     override suspend fun resolveSiteUrl(meta: MediaMeta): String? {
         if (meta.kind != "tv") return null
-        for (n in searchNames(meta)) {
-            if (n.length < 2) continue
-            val html = httpGet("$mainUrl/?s=${enc(n)}", referer = "$mainUrl/") ?: continue
-            val url = pickEpisode(html, n)
+        val names = searchNames(meta)
+        // 1) Sitemap sluglarindan eslestir (site aramasi noktalama/aksan sorunlari yasar).
+        val slug = bestSlug(names)
+        if (slug != null) {
+            episodesForSlug(slug).lastOrNull()?.let { return it.url }
+        }
+        // 2) Site aramasi: temizlenmis sorgu varyantlari.
+        for (q in searchQueries(names)) {
+            if (q.length < 2) continue
+            val html = httpGet("$mainUrl/?s=${enc(q)}", referer = "$mainUrl/") ?: continue
+            val url = pickEpisode(html, q)
             if (!url.isNullOrBlank()) return resolveUrl(mainUrl, url)
         }
         return null
+    }
+
+    /**
+     * Arama sorgusu varyantlari. Site aramasi "Kuruluş: Orhan" gibi iki nokta iceren
+     * sorguda sonuc vermiyor; "Kızılcık Şerbeti" ise aksansiz yazilinca sonuc vermiyor.
+     * Bu yuzden once noktalamasiz/aksanli, sonra aksansiz varyant denenir.
+     */
+    private fun searchQueries(names: List<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        for (n in names) {
+            val noPunct = normalizeTitle(n).replace(Regex("[^a-z0-9]+"), " ").trim()
+            if (noPunct.length >= 2) out.add(noPunct)
+            val head = n.substringBefore(':').trim()
+            if (head.length >= 2 && head != n) out.add(head)
+            val folded = asciiFold(n)
+            if (folded.length >= 2) out.add(folded)
+        }
+        return out.toList()
+    }
+
+    // ------------------------------------------------------------------ sitemap
+    private var sitemapCache: List<String>? = null
+    private var sitemapCacheAt = 0L
+
+    private suspend fun allSitemapUrls(): List<String> {
+        val now = System.currentTimeMillis()
+        sitemapCache?.let { if (now - sitemapCacheAt < 10 * 60 * 1000L) return it }
+        val out = ArrayList<String>()
+        var misses = 0
+        for (i in 1..8) {
+            val xml = httpGet("$mainUrl/post-sitemap$i.xml")
+            if (xml == null) {
+                misses++
+                if (misses >= 2) break
+                continue
+            }
+            misses = 0
+            for (m in Regex("<loc>([^<]+)</loc>").findAll(xml)) out.add(m.groupValues[1].trim())
+        }
+        if (out.isNotEmpty()) {
+            sitemapCache = out
+            sitemapCacheAt = now
+        }
+        return out
+    }
+
+    /** Bolum adresinden seri slugunu cikarir (kurulus-orhan-1-sezon-25-bolum -> kurulus-orhan). */
+    private fun seriesSlug(url: String): String? {
+        val path = url.substringAfter("dizitivi.org/", "").trimEnd('/').substringBefore('?')
+        if (path.isEmpty()) return null
+        if (!path.contains("-bolum")) return null
+        val m = Regex("^(.+?)-\\d").find(path) ?: return null
+        return m.groupValues[1]
+    }
+
+    /** Sitemap sluglari arasindan dizi adina en yakin olani secer. */
+    private suspend fun bestSlug(names: List<String>): String? {
+        val urls = allSitemapUrls()
+        if (urls.isEmpty()) return null
+        val slugs = LinkedHashSet<String>()
+        for (u in urls) seriesSlug(u)?.let { slugs.add(it) }
+        if (slugs.isEmpty()) return null
+        val targets = names.map { normalizeForCompare(it) }.filter { it.length >= 3 }
+        if (targets.isEmpty()) return null
+        for (t in targets) for (s in slugs) if (normalizeForCompare(s) == t) return s
+        var best: String? = null
+        var bestScore = 0
+        for (t in targets) for (s in slugs) {
+            val n = normalizeForCompare(s)
+            if (n.isEmpty()) continue
+            val score = if (Math.min(t.length, n.length) >= 6 && (n.startsWith(t) || t.startsWith(n))) {
+                80
+            } else {
+                diceSimilarity(t, n)
+            }
+            if (score > bestScore) {
+                bestScore = score
+                best = s
+            }
+        }
+        return if (bestScore >= 85) best else null
+    }
+
+    /** Bir sluga ait tum bolumleri sitemap'ten uretir. */
+    private suspend fun episodesForSlug(slug: String): List<SiteEpisode> {
+        val out = ArrayList<SiteEpisode>()
+        val seenSE = HashSet<String>()
+        for (u in allSitemapUrls()) {
+            if (seriesSlug(u) != slug) continue
+            val se = parseSeasonEpisode(slug, u) ?: continue
+            if (!seenSE.add("${se.first}-${se.second}")) continue
+            out.add(SiteEpisode(se.first, se.second, u, null))
+        }
+        out.sortWith(compareBy({ it.season }, { it.episode }))
+        return out
     }
 
     /** Arama sayfasindaki bolum linklerinden sorguya en yakin seriyi secer. */
@@ -38,7 +140,7 @@ class DizitiviProvider : MhrBaseProvider() {
         if (target.isEmpty()) return null
         var bestUrl: String? = null
         var bestScore = 0
-        val re = Regex("href=[\"'](https?://dizitivi\\.org/[^\"']*-bolum[^\"']*/?)[\"']", RegexOption.IGNORE_CASE)
+        val re = Regex("href=[\\"'](https?://dizitivi\\.org/[^\\"']*-bolum[^\\"']*/?)[\\"']", RegexOption.IGNORE_CASE)
         for (m in re.findAll(html)) {
             val url = decodeEntities(m.groupValues[1])
             val slug = seriesSlug(url) ?: continue
@@ -58,23 +160,7 @@ class DizitiviProvider : MhrBaseProvider() {
         return if (bestScore >= 50) bestUrl else null
     }
 
-    // ------------------------------------------------------------------ slug / bolum enum
-    private fun seriesSlug(url: String): String? {
-        val path = url.substringAfter("dizitivi.org/").trimEnd('/').substringBefore('?')
-        if (path.isEmpty()) return null
-        val m = Regex("^(.+?)-\\d").find(path) ?: return null
-        return m.groupValues[1]
-    }
-
-    private suspend fun allSitemapUrls(): List<String> {
-        val out = ArrayList<String>()
-        for (i in 1..5) {
-            val xml = httpGet("$mainUrl/post-sitemap$i.xml") ?: continue
-            for (m in Regex("<loc>([^<]+)</loc>").findAll(xml)) out.add(m.groupValues[1])
-        }
-        return out
-    }
-
+    // ------------------------------------------------------------------ bolum enum
     private fun parseSeasonEpisode(slug: String, url: String): Pair<Int, Int>? {
         val path = url.substringAfter("dizitivi.org/").trimEnd('/').substringBefore('?')
         // slug-X-sezon-Y-bolum
@@ -88,28 +174,12 @@ class DizitiviProvider : MhrBaseProvider() {
 
     override suspend fun getEpisodes(seriesUrl: String): List<SiteEpisode> {
         val slug = seriesSlug(seriesUrl) ?: return emptyList()
-        val urls = allSitemapUrls()
-        val out = ArrayList<SiteEpisode>()
-        val seenUrls = HashSet<String>()
-        val seenSE = HashSet<String>()
-        for (u in urls) {
-            val path = u.substringAfter("dizitivi.org/").trimEnd('/')
-            val sSlug = Regex("^(.+?)-\\d").find(path)?.groupValues?.get(1) ?: continue
-            if (sSlug != slug) continue
-            if (!path.contains("-bolum")) continue
-            val se = parseSeasonEpisode(slug, u) ?: continue
-            if (!seenUrls.add(u)) continue
-            val key = "${se.first}-${se.second}"
-            if (!seenSE.add(key)) continue
-            out.add(SiteEpisode(se.first, se.second, u, null))
-        }
-        out.sortWith(compareBy({ it.season }, { it.episode }))
-        return out
+        return episodesForSlug(slug)
     }
 
     // ------------------------------------------------------------------ stream
     private val attrRe = Regex(
-        "(?:data-src|data-video|data-url|data-player|data-iframe|data-lazy-src|data-original|src|content|href)\\s*=\\s*[\"']([^\"']+)[\"']",
+        "(?:data-src|data-video|data-url|data-player|data-iframe|data-lazy-src|data-original|src|content|href)\\s*=\\s*[\\"']([^\\"']+)[\\"']",
         RegexOption.IGNORE_CASE
     )
     private val httpUrlRe = Regex("""https?://[^\s"'<>\\]+""")
@@ -154,9 +224,13 @@ class DizitiviProvider : MhrBaseProvider() {
         iframes: MutableList<String>
     ) {
         val candidates = LinkedHashSet<String>()
-        for (m in attrRe.findAll(html)) cleanUrl(m.groupValues[1])?.let { candidates.add(it) }
-        for (m in httpUrlRe.findAll(html)) cleanUrl(m.value)?.let { candidates.add(it) }
-        for (m in brokenUrlRe.findAll(html)) cleanUrl(m.value)?.let { candidates.add(it) }
+        // JS/JSON icindeki kacisli adresler (https:\/\/...) icin duz kopya da taranir.
+        val plain = html.replace("\\/", "/")
+        for (src in listOf(html, plain)) {
+            for (m in attrRe.findAll(src)) cleanUrl(m.groupValues[1])?.let { candidates.add(it) }
+            for (m in httpUrlRe.findAll(src)) cleanUrl(m.value)?.let { candidates.add(it) }
+            for (m in brokenUrlRe.findAll(src)) cleanUrl(m.value)?.let { candidates.add(it) }
+        }
 
         for (u in candidates) {
             addStream(u, pageUrl, out, seen, iframes)
