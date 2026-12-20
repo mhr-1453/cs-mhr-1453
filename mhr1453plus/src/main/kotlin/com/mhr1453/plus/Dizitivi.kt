@@ -140,7 +140,7 @@ class DizitiviProvider : MhrBaseProvider() {
         if (target.isEmpty()) return null
         var bestUrl: String? = null
         var bestScore = 0
-        val re = Regex("href=[\\"'](https?://dizitivi\\.org/[^\\"']*-bolum[^\\"']*/?)[\\"']", RegexOption.IGNORE_CASE)
+        val re = Regex("""href=["'](https?://dizitivi\.org/[^"']*-bolum[^"']*/?)["']""", RegexOption.IGNORE_CASE)
         for (m in re.findAll(html)) {
             val url = decodeEntities(m.groupValues[1])
             val slug = seriesSlug(url) ?: continue
@@ -179,7 +179,7 @@ class DizitiviProvider : MhrBaseProvider() {
 
     // ------------------------------------------------------------------ stream
     private val attrRe = Regex(
-        "(?:data-src|data-video|data-url|data-player|data-iframe|data-lazy-src|data-original|src|content|href)\\s*=\\s*[\\"']([^\\"']+)[\\"']",
+        """(?:data-src|data-video|data-url|data-player|data-iframe|data-lazy-src|data-original|src|content|href)\s*=\s*["']([^"']+)["']""",
         RegexOption.IGNORE_CASE
     )
     private val httpUrlRe = Regex("""https?://[^\s"'<>\\]+""")
