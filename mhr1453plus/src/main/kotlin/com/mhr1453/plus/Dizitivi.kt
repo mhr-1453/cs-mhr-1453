@@ -291,15 +291,7 @@ class DizitiviProvider : MhrBaseProvider() {
         if (!seen.add(url)) return
 
         when (kind) {
-            "hls" -> out.add(
-                StreamResult(
-                    provider = hostOf(url),
-                    url = url,
-                    referer = pageUrl,
-                    headers = videoHeaders(pageUrl),
-                    isM3u8 = true
-                )
-            )
+            "hls" -> out.addAll(hlsStreams(url, pageUrl))
 
             "mp4" -> out.add(
                 StreamResult(
@@ -331,6 +323,53 @@ class DizitiviProvider : MhrBaseProvider() {
         }
     }
 
+    /**
+     * HLS adresini cozer: master listeyi indirir, kalite varyantlarini ve altyazilari ekler.
+     * Liste alinamazsa ham adres yine verilir (bazi CDN'ler sunucuya 403 doner, cihazda acilabilir).
+     */
+    private suspend fun hlsStreams(url: String, pageUrl: String, providerHint: String? = null): List<StreamResult> {
+        val out = ArrayList<StreamResult>()
+        val headers = videoHeaders(pageUrl)
+        val label = providerHint ?: hostOf(url)
+        val master = httpGet(
+            url,
+            htmlHeaders(pageUrl, "application/vnd.apple.mpegurl,application/x-mpegURL,*/*"),
+            pageUrl
+        )
+        val pl = if (!master.isNullOrBlank() && master.trimStart().startsWith("#EXTM3U")) {
+            parseMasterPlaylist(url, master)
+        } else {
+            MasterPlaylist()
+        }
+        val subs = pl.subtitles.map { SubInfo(it.url, it.label, it.lang) }
+        out.add(
+            StreamResult(
+                provider = label,
+                url = url,
+                quality = topQualityLabel(pl, "auto"),
+                referer = pageUrl,
+                headers = headers,
+                subtitles = subs,
+                isM3u8 = true
+            )
+        )
+        for (v in pl.variants.take(3)) {
+            if (v.url.isBlank() || v.url == url) continue
+            out.add(
+                StreamResult(
+                    provider = "$label (varyant)",
+                    url = v.url,
+                    quality = v.height?.takeIf { it > 0 }?.let { "${it}p" },
+                    referer = pageUrl,
+                    headers = headers,
+                    subtitles = subs,
+                    isM3u8 = true
+                )
+            )
+        }
+        return out
+    }
+
     private fun videoHeaders(pageUrl: String): Map<String, String> = mapOf(
         "User-Agent" to DEFAULT_UA,
         "Referer" to pageUrl,
@@ -360,11 +399,19 @@ class DizitiviProvider : MhrBaseProvider() {
         val embedUrl = if (id.isNullOrBlank()) url else "https://www.dailymotion.com/embed/video/$id"
 
         if (!id.isNullOrBlank()) {
-            val meta = httpGet(
+            var meta = httpGet(
                 "https://www.dailymotion.com/player/metadata/video/$id?embedder=https%3A%2F%2Fgeo.dailymotion.com",
                 headers = htmlHeaders("https://geo.dailymotion.com/"),
                 referer = "https://geo.dailymotion.com/"
             )
+            // Ilk istek bos donerse kimlik dogrulamali ikinci adres denenir.
+            if (jsonLooseParse(meta)?.get("qualities") == null) {
+                meta = httpGet(
+                    "https://www.dailymotion.com/player/metadata/video/$id",
+                    headers = htmlHeaders("https://www.dailymotion.com/"),
+                    referer = "https://www.dailymotion.com/"
+                )
+            }
             val root = jsonLooseParse(meta)
             val qualities = root?.get("qualities")
             if (qualities != null && qualities.isObject) {
@@ -416,18 +463,55 @@ class DizitiviProvider : MhrBaseProvider() {
         val embedId = embedUrl.substringAfterLast('/').substringBefore('?')
         if (embedId.isBlank()) return emptyList()
         val embedHtml = httpGet(embedUrl, referer = pageUrl) ?: return emptyList()
-        val plUrl = Regex("playlistUrl\\s*=\\s*['\"](/playlist/\\d+\\.json)['\"]").find(embedHtml)?.groupValues?.get(1)
+        val plUrl = Regex("""playlistUrl\s*=\s*['"](/playlist/\d+\.json)['"]""").find(embedHtml)?.groupValues?.get(1)
             ?: "/playlist/$embedId.json"
         val plText = httpGet(resolveUrl("https://videoseyred.in", plUrl), referer = embedUrl) ?: return emptyList()
         val json = jsonLooseParse(plText) ?: return emptyList()
         val out = ArrayList<StreamResult>()
         val items = if (json.isArray) json else mapper.createArrayNode().add(json)
         for (item in items) {
+            val subs = ArrayList<SubInfo>()
+            val tracks = item.get("tracks")
+            if (tracks != null && tracks.isArray) {
+                for (t in tracks) {
+                    val file = t.str("file") ?: continue
+                    val kind = t.str("kind") ?: ""
+                    if (!kind.contains("caption", true) && !kind.contains("subtitle", true)) continue
+                    subs.add(SubInfo(file, t.str("label") ?: "Altyazı", t.str("srclang") ?: "tr"))
+                }
+            }
             val sources = item.get("sources") ?: continue
             for (s in sources) {
-                val file = s.str("file") ?: continue
-                out.add(StreamResult(provider = "Videoseyredin", url = file, quality = null, referer = pageUrl, isM3u8 = true))
+                val file = s.str("file")?.takeIf { it.isNotBlank() } ?: continue
+                val quality = s.str("label")?.takeIf { it.isNotBlank() }
+                if (file.contains(".m3u8", true)) {
+                    out.addAll(hlsStreams(file, pageUrl, "Videoseyredin"))
+                } else {
+                    out.add(
+                        StreamResult(
+                            provider = "Videoseyredin",
+                            url = file,
+                            quality = quality,
+                            referer = pageUrl,
+                            headers = videoHeaders(pageUrl),
+                            subtitles = subs,
+                            isM3u8 = false
+                        )
+                    )
+                }
             }
+        }
+        // Oynatici listesi bos ise iframe'i embed olarak ver.
+        if (out.isEmpty()) {
+            out.add(
+                StreamResult(
+                    provider = "Videoseyredin (embed)",
+                    url = embedUrl,
+                    referer = pageUrl,
+                    isEmbed = true,
+                    isM3u8 = false
+                )
+            )
         }
         return out
     }
