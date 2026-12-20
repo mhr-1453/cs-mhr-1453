@@ -6,29 +6,21 @@ import com.lagradost.cloudstream3.mapper
  * Dizitivi (https://dizitivi.org)
  * WordPress dizi sitesi. Her bolum ayri post: /<slug>-<sezon>-sezon-<bolum>-bolum/ veya /<slug>-<bolum>-bolum/
  * Arama: /?s=q (bolum baglantilari doner). Tum bolumler sitemap'ten slug ile filtrelenerek bulunur.
- * Oynatici: sayfa icindeki iframe. turler:
- *   - data-src / src dogrudan .mp4, .m3u8, .mpd (or. vmcdn.ciner.com.tr)
- *   - geo.dailymotion.com/player.html?video=<id>  (CloudStream Dailymotion cikaricisi cozer)
- *   - eski yazilar: videoseyred.in/embed/<id> -> /playlist/<id>.json
+ *
+ * Oynatıcı kaynakları (sayfa icindeki iframe/video etiketleri):
+ *   - erbvr.com / ercdn.net: imzali .m3u8 (.smil/hlssubplaylist-...) veya .mp4
+ *   - vod*.dmcdn.net: sec2(...)/manifest.m3u8
+ *   - geo.dailymotion.com/player.html?video=<id> (metadata API'sinden coklu kalite)
+ *   - vmcdn.ciner.com.tr dogrudan .mp4
+ *   - youtube / videoseyred (eski yazilar)
+ *   - taninmayan iframe'ler: embed olarak CloudStream cikaricilarina verilir
+ * Sayfada oynatici yoksa WP REST API (/wp-json/wp/v2/posts?slug=) icerigi denenir.
  */
 class DizitiviProvider : MhrBaseProvider() {
     override var name = "Dizitivi"
     override var mainUrl = "https://dizitivi.org"
 
     // ------------------------------------------------------------------ arama
-    private fun cards(html: String): List<SiteCard> {
-        val out = ArrayList<SiteCard>()
-        val seen = HashSet<String>()
-        // seri sayfasına giden linkler (son bolum url'si) veya dizi listesi
-        val re = Regex("href=[\"']([^\"']*?/[a-z0-9-]+-(?:\\d+-sezon-)?\\d+-bolum(?:-[^\"']*)?/?)\"[^\"]*\"?", RegexOption.IGNORE_CASE)
-        for (m in re.findAll(html)) {
-            val url = resolveUrl(mainUrl, decodeEntities(m.groupValues[1]))
-            if (!seen.add(url)) continue
-            out.add(SiteCard(url.substringAfterLast('/').trimEnd('/'), url, "tv", null))
-        }
-        return out
-    }
-
     override suspend fun resolveSiteUrl(meta: MediaMeta): String? {
         if (meta.kind != "tv") return null
         for (n in searchNames(meta)) {
@@ -116,78 +108,238 @@ class DizitiviProvider : MhrBaseProvider() {
     }
 
     // ------------------------------------------------------------------ stream
+    private val attrRe = Regex(
+        "(?:data-src|data-video|data-url|data-player|data-iframe|data-lazy-src|data-original|src|content|href)\\s*=\\s*[\"']([^\"']+)[\"']",
+        RegexOption.IGNORE_CASE
+    )
+    private val httpUrlRe = Regex("""https?://[^\s"'<>\\]+""")
+    private val brokenUrlRe = Regex("""ttps?://[^\s"'<>\\]+""")
+    private val iframeRe = Regex("<iframe\\b[^>]*>", RegexOption.IGNORE_CASE)
+
     override suspend fun getStreams(pageUrl: String): List<StreamResult> {
         val html = httpGet(pageUrl, referer = "$mainUrl/") ?: return emptyList()
         val out = ArrayList<StreamResult>()
         val seen = HashSet<String>()
+        val iframes = ArrayList<String>()
 
-        // Sayfadaki oynatici etiketleri: iframe / video / source. Tembel yukleme icin data-src de okunur.
-        val tagRe = Regex("<(iframe|video|source)\\b[^>]*>", RegexOption.IGNORE_CASE)
-        val attrRe = Regex("(?:data-src|data-video|src)\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-        for (tag in tagRe.findAll(html)) {
-            for (a in attrRe.findAll(tag.value)) {
-                addStream(decodeEntities(a.groupValues[1]).trim(), pageUrl, out, seen)
-            }
+        collect(html, pageUrl, out, seen, iframes)
+
+        // Tema oynaticiyi basmadiysa post icerigini REST API'den al (or. teskilat bolumleri).
+        if (out.isEmpty()) {
+            restContent(pageUrl)?.let { collect(it, pageUrl, out, seen, iframes) }
         }
 
-        // Eski yazilar: videoseyred.in embed -> playlist json
-        if (out.isEmpty()) {
-            out.addAll(videoseyredStreams(html, pageUrl))
+        // Cozemedigimiz iframe'leri embed olarak ver: CloudStream kendi cikaricilariyla dener.
+        for (u in iframes) {
+            if (!seen.add(u)) continue
+            out.add(
+                StreamResult(
+                    provider = hostOf(u),
+                    url = u,
+                    referer = pageUrl,
+                    isEmbed = true,
+                    isM3u8 = false
+                )
+            )
         }
         return out
     }
 
-    private suspend fun addStream(rawUrl: String, pageUrl: String, out: MutableList<StreamResult>, seen: MutableSet<String>) {
-        if (rawUrl.isBlank()) return
-        val url = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
-        if (!url.startsWith("http")) return
-        val low = url.lowercase()
-        if (!seen.add(url)) return
+    /** Sayfadaki ve JS icindeki tum aday adresleri toplar. */
+    private suspend fun collect(
+        html: String,
+        pageUrl: String,
+        out: MutableList<StreamResult>,
+        seen: MutableSet<String>,
+        iframes: MutableList<String>
+    ) {
+        val candidates = LinkedHashSet<String>()
+        for (m in attrRe.findAll(html)) cleanUrl(m.groupValues[1])?.let { candidates.add(it) }
+        for (m in httpUrlRe.findAll(html)) cleanUrl(m.value)?.let { candidates.add(it) }
+        for (m in brokenUrlRe.findAll(html)) cleanUrl(m.value)?.let { candidates.add(it) }
 
-        when {
-            low.contains(".mp4") || low.contains(".m4v") ->
-                out.add(StreamResult(provider = hostOf(url), url = url, referer = pageUrl, isM3u8 = false))
+        for (u in candidates) {
+            addStream(u, pageUrl, out, seen, iframes)
+        }
 
-            low.contains(".m3u8") ->
-                out.add(StreamResult(provider = hostOf(url), url = url, referer = pageUrl, isM3u8 = true))
-
-            low.contains(".mpd") ->
-                out.add(StreamResult(provider = hostOf(url), url = url, referer = pageUrl, isM3u8 = false))
-
-            low.contains("dailymotion") -> {
-                val id = Regex("(?:video=|/video/|/embed/video/)([A-Za-z0-9]+)").find(url)?.groupValues?.get(1)
-                if (!id.isNullOrBlank()) {
-                    // Dailymotion CDN'i dogrudan istegi engeller; embed linki cikariciya verilir.
-                    out.add(
-                        StreamResult(
-                            provider = "Dailymotion",
-                            url = "https://www.dailymotion.com/embed/video/$id",
-                            referer = pageUrl,
-                            isEmbed = true,
-                            isM3u8 = false
-                        )
-                    )
-                }
-            }
-
-            low.contains("youtube.com") || low.contains("youtu.be") ->
-                out.add(StreamResult(provider = "YouTube", url = url, referer = pageUrl, isEmbed = true, isM3u8 = false))
-
-            low.contains("videoseyred") -> {
-                out.addAll(videoseyredStreams("", pageUrl, url))
+        // Sayfadaki iframe'ler: taninan kaynak yoksa embed olarak saklanir.
+        for (tag in iframeRe.findAll(html)) {
+            for (m in attrRe.findAll(tag.value)) {
+                val u = cleanUrl(m.groupValues[1]) ?: continue
+                if (u.contains("about:blank")) continue
+                addStream(u, pageUrl, out, seen, iframes)
             }
         }
     }
 
+    /** Bozuk/kaçışlı adresleri düzeltir: ttps://, başta //, &amp;, &#038;, tırnaklar. */
+    private fun cleanUrl(raw: String?): String? {
+        var u = decodeEntities(raw).trim()
+        u = u.trim('"', '\'', ' ', '\t', '\n', '\r')
+        u = u.replace("&amp;", "&").replace("\\/", "/")
+        if (u.startsWith("ttps://")) u = "h$u"
+        if (u.startsWith("ttp://")) u = "h$u"
+        if (u.startsWith("//")) u = "https:$u"
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return null
+        return u
+    }
+
+    private suspend fun addStream(
+        url: String,
+        pageUrl: String,
+        out: MutableList<StreamResult>,
+        seen: MutableSet<String>,
+        iframes: MutableList<String>
+    ) {
+        val low = url.lowercase()
+        val kind = when {
+            low.contains(".m3u8") || low.contains("/manifest.m3u8") || low.contains(".smil/") -> "hls"
+            low.contains(".mp4") || low.contains(".m4v") -> "mp4"
+            low.contains(".mpd") -> "dash"
+            low.contains("dmcdn.net") -> "hls"
+            low.contains("dailymotion.com") || low.contains("dai.ly") -> "dailymotion"
+            low.contains("youtube.com") || low.contains("youtu.be") -> "embed"
+            low.contains("videoseyred") -> "videoseyred"
+            low.contains("vimeo.com") || low.contains("ok.ru") || low.contains("mail.ru") ||
+                low.contains("sibnet") || low.contains("vidmoly") || low.contains("streamtape") ||
+                low.contains("dood.") || low.contains("dzen.ru") -> "embed"
+            else -> null
+        }
+
+        if (kind == null) {
+            // Oynatıcı olabilecek iframe'leri sakla (embed denemesi icin).
+            if (low.contains("/embed") || low.contains("player") || low.contains("iframe")) {
+                if (seen.add(url)) iframes.add(url)
+            }
+            return
+        }
+
+        if (!seen.add(url)) return
+
+        when (kind) {
+            "hls" -> out.add(
+                StreamResult(
+                    provider = hostOf(url),
+                    url = url,
+                    referer = pageUrl,
+                    headers = videoHeaders(pageUrl),
+                    isM3u8 = true
+                )
+            )
+
+            "mp4" -> out.add(
+                StreamResult(
+                    provider = hostOf(url),
+                    url = url,
+                    referer = pageUrl,
+                    headers = videoHeaders(pageUrl),
+                    isM3u8 = false
+                )
+            )
+
+            "dash" -> out.add(
+                StreamResult(
+                    provider = hostOf(url),
+                    url = url,
+                    referer = pageUrl,
+                    headers = videoHeaders(pageUrl),
+                    isM3u8 = false
+                )
+            )
+
+            "dailymotion" -> out.addAll(dailymotionStreams(url, pageUrl))
+
+            "embed" -> out.add(
+                StreamResult(provider = hostOf(url), url = url, referer = pageUrl, isEmbed = true, isM3u8 = false)
+            )
+
+            "videoseyred" -> out.addAll(videoseyredStreams(url, pageUrl))
+        }
+    }
+
+    private fun videoHeaders(pageUrl: String): Map<String, String> = mapOf(
+        "User-Agent" to DEFAULT_UA,
+        "Referer" to pageUrl,
+        "Origin" to mainUrl
+    )
+
     private fun hostOf(url: String): String =
         url.substringAfter("://").substringBefore('/').removePrefix("www.")
 
-    /** videoseyred.in/embed/<id> -> /playlist/<id>.json icindeki kaynaklar. */
-    private suspend fun videoseyredStreams(html: String, pageUrl: String, knownUrl: String? = null): List<StreamResult> {
-        val embedUrl = knownUrl
-            ?: Regex("https?://videoseyred\\.in/embed/[A-Za-z0-9]+").find(html)?.value
-            ?: return emptyList()
-        val embedId = embedUrl.substringAfterLast('/')
+    /** WP REST API: /wp-json/wp/v2/posts?slug=<slug> -> content.rendered */
+    private suspend fun restContent(pageUrl: String): String? {
+        val slug = pageUrl.trimEnd('/').substringAfterLast('/').substringBefore('?')
+        if (slug.isBlank()) return null
+        val text = httpGet("$mainUrl/wp-json/wp/v2/posts?slug=${enc(slug)}", referer = pageUrl) ?: return null
+        val node = jsonLooseParse(text) ?: return null
+        if (!node.isArray || node.size() == 0) return null
+        val content = node.get(0)?.get("content")?.str("rendered") ?: return null
+        return if (content.isBlank()) null else content
+    }
+
+    /** Dailymotion: metadata API'sinden kaliteler, sonunda embed yedegi. */
+    private suspend fun dailymotionStreams(url: String, pageUrl: String): List<StreamResult> {
+        val out = ArrayList<StreamResult>()
+        val id = Regex("(?:video=|/video/|/embed/video/|dai\\.ly/)([A-Za-z0-9]+)").find(url)?.groupValues?.get(1)
+        // Kimliksiz oynatici adresi (or. https://geo.dailymotion.com/player.html) ise yapacak bir sey yok.
+        if (id.isNullOrBlank() && !url.contains("video=")) return emptyList()
+        val embedUrl = if (id.isNullOrBlank()) url else "https://www.dailymotion.com/embed/video/$id"
+
+        if (!id.isNullOrBlank()) {
+            val meta = httpGet(
+                "https://www.dailymotion.com/player/metadata/video/$id?embedder=https%3A%2F%2Fgeo.dailymotion.com",
+                headers = htmlHeaders("https://geo.dailymotion.com/"),
+                referer = "https://geo.dailymotion.com/"
+            )
+            val root = jsonLooseParse(meta)
+            val qualities = root?.get("qualities")
+            if (qualities != null && qualities.isObject) {
+                val names = qualities.fieldNames().asSequence().toList()
+                // once auto, sonra yuksek kaliteler
+                val ordered = names.sortedByDescending { n ->
+                    if (n == "auto") 9999 else n.filter { it.isDigit() }.toIntOrNull() ?: 0
+                }
+                for (n in ordered) {
+                    val list = qualities.get(n) ?: continue
+                    for (item in list) {
+                        val file = item.str("url") ?: continue
+                        if (file.isBlank()) continue
+                        out.add(
+                            StreamResult(
+                                provider = if (n == "auto") "Dailymotion" else "Dailymotion $n",
+                                url = file,
+                                quality = if (n == "auto") null else n,
+                                referer = "https://www.dailymotion.com/",
+                                headers = mapOf(
+                                    "User-Agent" to DEFAULT_UA,
+                                    "Referer" to "https://www.dailymotion.com/",
+                                    "Origin" to "https://www.dailymotion.com"
+                                ),
+                                isM3u8 = file.contains(".m3u8", true)
+                            )
+                        )
+                        break
+                    }
+                }
+            }
+        }
+
+        // Her durumda embed yedegi (CloudStream Dailymotion cikaricisi dener).
+        out.add(
+            StreamResult(
+                provider = "Dailymotion (embed)",
+                url = embedUrl,
+                referer = pageUrl,
+                isEmbed = true,
+                isM3u8 = false
+            )
+        )
+        return out
+    }
+
+    /** videoseyred.in/embed/<id> -> /playlist/<id>.json icindeki kaynaklar (eski yazilar). */
+    private suspend fun videoseyredStreams(embedUrl: String, pageUrl: String): List<StreamResult> {
+        val embedId = embedUrl.substringAfterLast('/').substringBefore('?')
         if (embedId.isBlank()) return emptyList()
         val embedHtml = httpGet(embedUrl, referer = pageUrl) ?: return emptyList()
         val plUrl = Regex("playlistUrl\\s*=\\s*['\"](/playlist/\\d+\\.json)['\"]").find(embedHtml)?.groupValues?.get(1)
